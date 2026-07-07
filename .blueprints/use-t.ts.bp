@@ -1,0 +1,50 @@
+// blueprint: use-t.ts.bp
+// Reference: .decisions/0008-i18n-readiness.md, .rules/i18n.md
+// Copy into /src/i18n/use-t.ts and adapt.
+
+'use client';
+
+import { useCallback } from 'react';
+
+// A namespace is a record keyed by locale, each locale a flat record of key → string.
+// Example: { es: { 'hero.title': 'Luz y Amistad' }, en: { ... } }
+type Namespace<Keys extends string> = Record<string, Record<Keys, string>>;
+
+export function createUseT<Keys extends string>(locale: string) {
+  return function useT<const N extends Namespace<Keys>>(namespace: N) {
+    const dict = namespace[locale] as N[typeof locale];
+
+    const t = useCallback(
+      (key: keyof N[typeof locale], vars?: Record<string, string>): string => {
+        let value = dict[key as keyof typeof dict] as string | undefined;
+        if (!value) {
+          // In development, warn. In production, return the key so the UI still renders.
+          if (process.env.NODE_ENV === 'development') {
+            // eslint-disable-next-line no-console
+            console.warn(`Missing translation key: ${String(key)}`);
+          }
+          return String(key);
+        }
+        if (vars) {
+          value = value.replace(/\{\{(\w+)\}\}/g, (_, name) => vars[name] ?? '');
+        }
+        return value;
+      },
+      [dict],
+    );
+
+    return t;
+  };
+}
+
+// Example usage in a client component:
+//   import { heroNamespace } from '@/i18n/namespaces/hero';
+//   import { createUseT } from '@/i18n/use-t';
+//   const useT = createUseT<'es'>('es');
+//   export function Hero() {
+//     const t = useT(heroNamespace);
+//     return <h1>{t('hero.title')}</h1>;
+//   }
+
+// Reminder: this is a minimal i18n helper for the single-language launch. When localized
+// routing activates (ADR 0008), replace `createUseT(locale)` with a locale-aware context.

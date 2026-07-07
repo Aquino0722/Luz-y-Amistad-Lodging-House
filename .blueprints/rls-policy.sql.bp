@@ -1,0 +1,34 @@
+-- blueprint: rls-policy.sql.bp
+-- Reference: .decisions/0004-rls-roles-single-lodge.md, .rules/security.md
+-- Copy into a Supabase SQL migration alongside each table's CREATE.
+
+-- Pattern: deny-by-default. RLS enabled, no policies means NO access for anyone but the owner (which the RPC runs as when SECURITY DEFINER).
+
+alter table public.<table> enable row level security;
+
+-- Public read of PUBLISHED content only (use a `published boolean default false` column on content tables).
+-- Anon can see what's published; admin can see and mutate everything.
+create policy "anon can read published <table>"
+  on public.<table>
+  for select
+  to anon
+  using (published = true);
+
+-- Admin full CRUD. role claim 'user_role' is set in raw_app_meta_data by a trigger (see ADR 0004).
+create policy "admin manages <table>"
+  on public.<table>
+  for all
+  to authenticated
+  using ((auth.jwt() ->> 'user_role') = 'admin')
+  with check ((auth.jwt() ->> 'user_role') = 'admin');
+
+-- For inventory/reservations: NO public policy. Only the SECURITY DEFINER RPC may mutate.
+-- A minimal admin read-only policy suffices for the panel:
+-- create policy "admin reads <inventory_table>"
+--   on public.<inventory_table>
+--   for select
+--   to authenticated
+--   using ((auth.jwt() ->> 'user_role') = 'admin');
+
+-- Reminder: every policy must be backed by a test SQL (see .rules/security.md).
+-- Run a test that asserts: anon SELECT fails on unpublished rows; anon INSERT fails; admin SELECT succeeds; admin UPDATE bumps version.

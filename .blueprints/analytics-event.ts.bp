@@ -1,0 +1,59 @@
+// blueprint: analytics-event.ts.bp
+// Reference: .decisions/0009-analytics-taxonomy.md, .rules/analytics.md, .skills/product-analytics/SKILL.md
+// Copy into /src/lib/analytics/{events,taxonomy,emitter}.ts and adapt per provider.
+
+// 1. Taxonomy enum — the single source of event names. No raw strings outside this file.
+export const EventName = {
+  CtaClick: 'cta_click',
+  GalleryOpen: 'gallery_open',
+  GalleryNext: 'gallery_next',
+  GalleryPrev: 'gallery_prev',
+  GalleryClose: 'gallery_close',
+  ScrollDepthReached: 'scroll_depth_reached',
+  ReservationStep: 'reservation_step',
+  ReservationSubmit: 'reservation_submit',
+  ReservationRetry: 'reservation_retry',
+  PackageView: 'package_view',
+  ExperienceView: 'experience_view',
+} as const;
+export type EventName = (typeof EventName)[keyof typeof EventName];
+
+// 2. Typed payloads. TS union ensures callers emit the right shape for each event name.
+type EventMap = {
+  cta_click:            { placement: string; label: string;   variant: string };
+  gallery_open:         { slotKey: string };
+  gallery_next:         { slotKey: string };
+  gallery_prev:         { slotKey: string };
+  gallery_close:        { slotKey: string };
+  scroll_depth_reached: { section: string; percent: number };
+  reservation_step:     { step: string; status: string };
+  reservation_submit:   { idempotencyKeyHash: string; status: string };
+  reservation_retry:    { idempotencyKeyHash: string };
+  package_view:         { slug: string; placement: string };
+  experience_view:      { slug: string; placement: string };
+};
+
+// 3. Hash helper — keys are never emitted raw.
+async function hashKey(key: string): Promise<string> {
+  const enc = new TextEncoder().encode(`lyam:${key}`);
+  const digest = await crypto.subtle.digest('SHA-256', enc);
+  return Array.from(new Uint8Array(digest)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 4. Provider-neutral emit — Adapter pattern hooks here.
+type Emit = (name: EventName, payload: EventMap[EventName]) => void | Promise<void>;
+const adapters: Emit[] = [
+  // Provider adapters register here. No PII is permitted in payloads (see .rules/analytics.md).
+];
+
+export async function track<K extends EventName>(name: K, payload: EventMap[K]) {
+  // Hash any idempotency keys that enter payloads before emission.
+  if ('idempotencyKey' in (payload as any) && (payload as any).idempotencyKey) {
+    (payload as any).idempotencyKeyHash = await hashKey((payload as any).idempotencyKey);
+    delete (payload as any).idempotencyKey;
+  }
+  for (const a of adapters) await a(name, payload);
+}
+
+// 5. Consent gate — non-essential tracking waits for explicit consent before adapters fire.
+// (See .rules/analytics.md. Adapter registration is the boundary that respects consent.)

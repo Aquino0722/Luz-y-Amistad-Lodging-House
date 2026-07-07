@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <rect width="1920" height="1080" fill="#f6f1ea"/>
+  <rect x="0" y="540" width="1920" height="540" fill="#f3e1d3"/>
+  <text x="960" y="540" font-family="serif" font-size="72" fill="#b5663f" text-anchor="middle" dominant-baseline="middle">Hero Poster Placeholder</text>
+  <text x="960" y="620" font-family="sans-serif" font-size="32" fill="#7c7160" text-anchor="middle" dominant-baseline="middle">16:9 · Replace with real hero poster</text>
+</svg>

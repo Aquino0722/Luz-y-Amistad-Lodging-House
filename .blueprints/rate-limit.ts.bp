@@ -1,0 +1,59 @@
+// blueprint: rate-limit.ts.bp
+// Reference: .rules/security.md
+// Copy into /src/lib/rate-limit.ts and choose an adapter.
+
+import { env } from '@/lib/env';
+
+export interface RateLimitContext {
+  key: string;          // e.g. 'ip' or a user id
+  window: string;       // e.g. '60s', '1h'
+  max: number;
+}
+
+// Adapter contract. Implementations may use Vercel KV, Upstash Redis, or an
+// in-memory map for local development only (do not use in-memory in production).
+export interface RateLimitAdapter {
+  isLimited(ctx: RateLimitContext, identifier: string): Promise<boolean>;
+}
+
+// Example in-memory adapter — NOT for production.
+const memoryStore = new Map<string, { count: number; resetAt: number }>();
+
+const memoryAdapter: RateLimitAdapter = {
+  async isLimited(ctx, identifier) {
+    const now = Date.now();
+    const windowMs = parseWindow(ctx.window);
+    const record = memoryStore.get(identifier);
+    if (!record || now > record.resetAt) {
+      memoryStore.set(identifier, { count: 1, resetAt: now + windowMs });
+      return false;
+    }
+    record.count += 1;
+    return record.count > ctx.max;
+  },
+};
+
+function parseWindow(window: string): number {
+  const units: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+  const match = window.match(/^(\d+)([smhd])$/);
+  if (!match) throw new Error(`Invalid rate-limit window: ${window}`);
+  return Number(match[1]) * units[match[2]];
+}
+
+// Select adapter. In production, wire a Redis/KV-backed adapter here.
+const adapter: RateLimitAdapter = memoryAdapter;
+
+export async function rateLimit(ctx: RateLimitContext, identifier: string): Promise<boolean> {
+  return adapter.isLimited(ctx, identifier);
+}
+
+// Helper for Route Handlers / Server Actions that want to extract IP.
+export function getClientIdentifier(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for');
+  const ip = forwarded?.split(',')[0]?.trim() ?? 'unknown';
+  return ip;
+}
+
+// Reminder: public write endpoints must rate-limit before doing work.
+// In-memory store resets on every deploy and is shared across serverless instances only
+// within the same instance — do not use it in production.

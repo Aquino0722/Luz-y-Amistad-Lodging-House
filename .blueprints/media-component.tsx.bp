@@ -1,0 +1,56 @@
+// blueprint: media-component.tsx.bp
+// Reference: .decisions/0005-media-placeholder-manifest.md, .decisions/0014-image-optimization-strategy.md,
+//            .rules/media-placeholders.md, .rules/performance-cwv.md, .rules/accessibility.md
+// Copy into /src/components/media/hero-video.tsx (or similar) and adapt.
+
+'use client';
+
+import { useRef, useState } from 'react';
+import Image from 'next/image';
+import type { MediaSlot } from '@/media/manifest';
+
+interface HeroVideoProps {
+  slot: MediaSlot;
+  posterSlot?: MediaSlot;
+  reducedMotion: boolean;
+}
+
+export function HeroVideo({ slot, posterSlot, reducedMotion }: HeroVideoProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [canPlay, setCanPlay] = useState(false);
+
+  // Reduced-motion path: static poster only, no video element.
+  if (reducedMotion && posterSlot) {
+    return (
+      <Image
+        src={posterSlot.src}
+        alt={posterSlot.altKey}
+        fill
+        priority
+        sizes="100vw"
+        className="object-cover"
+      />
+    );
+  }
+
+  return (
+    <video
+      ref={videoRef}
+      src={slot.src}
+      poster={posterSlot?.src}
+      autoPlay
+      muted
+      loop
+      playsInline
+      preload="auto"
+      onCanPlay={() => setCanPlay(true)}
+      className="absolute inset-0 h-full w-full object-cover"
+      style={{ opacity: canPlay ? 1 : 0, transition: 'opacity 400ms ease' }}
+      aria-label={slot.altKey}
+    />
+  );
+}
+
+// Reminder: this component receives a MediaSlot from the manifest; it never accepts a raw src string.
+// Reminder: every image uses next/image with sizes. Never use a bare <img>.
+// Reminder: hero video is muted and never autoplays with audio.

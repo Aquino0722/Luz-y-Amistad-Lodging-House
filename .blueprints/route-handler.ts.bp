@@ -1,0 +1,43 @@
+// blueprint: route-handler.ts.bp
+// Reference: .rules/concurrency-idempotency.md, .rules/security.md, .decisions/0003-idempotency-patterns.md
+// Copy into /app/api/<domain>/route.ts and adapt.
+
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { createServerClient } from '@/lib/supabase/server';
+import { rateLimit } from '@/lib/rate-limit';
+
+// 1. Zod schema — same module shared with the client form (see zod-schema.ts.bp).
+const RequestSchema = z.object({
+  idempotencyKey: z.string().min(16).max(64),
+  // domain fields go here, e.g.:
+  // packageId: z.string().uuid(),
+  // checkIn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+export async function POST(req: NextRequest) {
+  // 2. Rate limit prior to body parsing (cheap reject).
+  const limited = await rateLimit(req, { key: 'ip', window: '60s', max: 10 });
+  if (limited) return NextResponse.json({ status: 'rate_limited' }, { status: 429 });
+
+  // 3. Parse + validate. The server Zod is the security boundary; client Zod is UX.
+  const parsed = RequestSchema.safeParse(await req.json());
+  if (!parsed.success) {
+    return NextResponse.json({ status: 'invalid', errors: parsed.error.flatten() }, { status: 422 });
+  }
+  const payload = parsed.data;
+
+  // 4. Delegate to the RPC. Availability/idempotency decided by Postgres (ADR 0002 + 0003).
+  const supabase = createServerClient();
+  const { data, error } = await supabase.rpc('request_reservation', {
+    p_idempotency_key: payload.idempotencyKey,
+    // ...
+  });
+
+  // 5. Suppress idempotency to the client: duplicate returns the same shape as created.
+  if (error) return NextResponse.json({ status: 'error' }, { status: 500 });
+  return NextResponse.json(data);
+}
+
+// Reminder: NO direct table UPDATE from this handler. Inventory is owned by the RPC.
+// Reminder: NO PII in any log here. Use the reservation id (returned) for correlation.

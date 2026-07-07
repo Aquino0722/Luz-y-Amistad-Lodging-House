@@ -1,0 +1,28 @@
+// blueprint: i18n-namespace.ts.bp
+// Reference: .decisions/0008-i18n-readiness.md, .rules/i18n.md
+// Copy into /src/i18n/namespaces/<feature>.ts and fill the dictionary; today only `es` is filled.
+
+// Each namespace exports a dictionary record keyed by locale.
+// Today the dictionary contains `es` only. `en` is added when ADR 0008 activates localized routing.
+
+export const heroNamespace = {
+  es: {
+    'hero.eyebrow':   'Valle Sagrado · Cusco',
+    'hero.title':     'Luz y Amistad',
+    'hero.subtitle':  'Un refugio en los Andes para desconectar y volver a sentir.',
+    'hero.cta':       'Reservar',
+    'hero.ctaAlt':    'Ver paquetes',
+    'hero.drone.alt': 'Acercamiento aéreo al lodge en el Valle Sagrado al amanecer.',
+  },
+} as const;
+
+export type HeroNamespace = typeof heroNamespace;
+export type Locale = keyof HeroNamespace;
+
+// Usage in components:
+//   import { useT } from '@/i18n';
+//   const t = useT(heroNamespace);
+//   <h1>{t('hero.title')}</h1>
+
+// IMPORTANT: never inline string literals between tags. Always go through a `t(...)` call so a future
+// locale is content work, not code rewrites (ADR 0008).

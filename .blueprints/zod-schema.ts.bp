@@ -1,0 +1,36 @@
+// blueprint: zod-schema.ts.bp
+// Reference: .rules/security.md, .decisions/0003-idempotency-patterns.md, .rules/i18n.md
+// Copy into /src/lib/zod/schemas.ts and extend.
+
+import { z } from 'zod';
+
+// Phone is allowed to be relatively permissive on the wire; the server normalizes via libphonenumber
+// before persisting (see Project memory). Frontend does not canonicalize.
+const PhoneSchema = z.string().min(7).max(32).regex(/^[+]?[\d\s\-()]+$/);
+
+const GuestSchema = z.object({
+  name: z.string().min(2).max(120),
+  email: z.string().email().max(200),
+  phone: PhoneSchema,
+  notes: z.string().max(2000).optional(),
+});
+
+export const RequestReservationSchema = z.object({
+  // Required on every public write per ADR 0003.
+  idempotencyKey: z.string().min(16).max(64),
+
+  packageId: z.string().uuid(),
+  checkIn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  checkOut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  units: z.number().int().min(1).max(6),
+
+  guest: GuestSchema,
+
+  // Honeypot field. Real users do not fill this; bots routinely do. Server rejects if present.
+  company: z.string().max(0).optional(),
+}).refine((v) => v.checkOut > v.checkIn, { message: 'checkOut must follow checkIn', path: ['checkOut'] });
+
+export type RequestReservation = z.infer<typeof RequestReservationSchema>;
+
+// This file is imported BOTH by the client form (UX gate) and the Server Action / Route Handler (security gate).
+// Do not split it without an ADR — the shared module is part of the duplication-rule contract.

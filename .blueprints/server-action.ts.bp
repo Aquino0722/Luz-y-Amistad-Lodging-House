@@ -1,0 +1,46 @@
+// blueprint: server-action.ts.bp
+// Reference: .decisions/0001-no-separate-backend.md, .rules/security.md, .rules/concurrency-idempotency.md
+// Copy into /app/(site)/.../actions.ts and adapt.
+
+'use server';
+
+import { z } from 'zod';
+import { createServerClient } from '@/lib/supabase/server';
+import { RequestReservationSchema } from '@/lib/zod/schemas';
+
+export type ReservationResult =
+  | { status: 'created'; reservationId: string }
+  | { status: 'unavailable'; reason: string }
+  | { status: 'duplicate'; reservationId: string }
+  | { status: 'conflict' }
+  | { status: 'invalid'; errors: z.typeOfFlattenError<typeof RequestReservationSchema> };
+
+export async function requestReservation(
+  raw: unknown,
+): Promise<ReservationResult> {
+  // Server-side Zod is the security boundary. Client Zod is UX.
+  const parsed = RequestReservationSchema.safeParse(raw);
+  if (!parsed.success) {
+    return { status: 'invalid', errors: parsed.error.flatten() };
+  }
+  const { idempotencyKey, packageId, checkIn, checkOut, units, guest } = parsed.data;
+
+  const supabase = createServerClient();
+  const { data, error } = await supabase.rpc('request_reservation', {
+    p_idempotency_key: idempotencyKey,
+    p_package_id: packageId,
+    p_check_in: checkIn,
+    p_check_out: checkOut,
+    p_units: units,
+    p_guest: guest,
+  });
+
+  if (error) {
+    // Do NOT log PII. Log the function name + a short code only.
+    console.error('request_reservation rpc failed', { code: error.code });
+    return { status: 'conflict' };
+  }
+
+  // The RPC returns { status, reservation_id, date? }. 'duplicate' is treated as success by the client.
+  return data as ReservationResult;
+}

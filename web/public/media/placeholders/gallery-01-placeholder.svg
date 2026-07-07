@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1600" width="1200" height="1600">
+  <rect width="1200" height="1600" fill="#f6f1ea"/>
+  <rect x="0" y="1200" width="1200" height="400" fill="#e8efd2"/>
+  <text x="600" y="800" font-family="serif" font-size="64" fill="#3a6b2c" text-anchor="middle" dominant-baseline="middle">Gallery Placeholder</text>
+  <text x="600" y="880" font-family="sans-serif" font-size="28" fill="#7c7160" text-anchor="middle" dominant-baseline="middle">3:4 · Replace with real gallery photo</text>
+</svg>

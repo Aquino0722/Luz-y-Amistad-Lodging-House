@@ -1,0 +1,117 @@
+-- blueprint: rpc-availability.sql.bp
+-- Reference: .skills/idempotency-concurrency/SKILL.md (canonical mechanism),
+--            .skills/supabase-reservations/SKILL.md (reservation domain),
+--            .decisions/0002-availability-concurrency.md, .decisions/0003-idempotency-patterns.md,
+--            .rules/concurrency-idempotency.md
+-- Copy into a Supabase SQL migration and adapt table/column names.
+
+-- Idempotency keys table (one per logical write intent).
+create table if not exists public.idempotency_keys (
+  key              text primary key,
+  request_hash     text,
+  response_id      uuid,
+  response_payload jsonb,
+  created_at       timestamptz not null default now(),
+  expires_at       timestamptz not null default (now() + interval '24 hours')
+);
+-- Periodic pruning is the TTL strategy; the function below inserts with expires_at.
+
+-- Package inventory (one row per package per date).
+create table if not exists public.package_inventory (
+  package_id       uuid not null references public.packages(id) on delete cascade,
+  date             date not null,
+  available_units  integer not null check (available_units >= 0),
+  version          bigint not null default 1,
+  primary key (package_id, date)
+);
+
+-- The reservation-broker RPC. SECURITY DEFINER. denial of access to anon/authenticated via RLS on the underlying table.
+create or replace function public.request_reservation(
+  p_package_id       uuid,
+  p_check_in         date,
+  p_check_out        date,
+  p_units            integer,
+  p_guest            jsonb,
+  p_idempotency_key  text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_key        record;
+  v_inv        public.package_inventory%rowtype;
+  v_new_id     uuid;
+  v_dates      date[];
+  d            date;
+begin
+  -- 1. Idempotency gate FIRST, before any work. FOR UPDATE prevents concurrent duplicates.
+  select response_id, response_payload
+    into v_key
+    from public.idempotency_keys
+    where key = p_idempotency_key
+    for update;
+  if found then
+    return v_key.response_payload;     -- 'duplicate' is silently a success replay
+  end if;
+
+  -- 2. Validate range.
+  if p_check_out <= p_check_in or p_units <= 0 then
+    insert into public.idempotency_keys(key, response_payload)
+      values (p_idempotency_key,
+        jsonb_build_object('status', 'invalid'))
+      on conflict (key) do nothing;
+    return jsonb_build_object('status', 'invalid');
+  end if;
+
+  -- 3. Build the date range and lock rows in DETERMINISTIC ORDER (date asc) == deadlock-free.
+  v_dates := array_agg(d order by d)
+    from generate_series(p_check_in, (p_check_out - interval '1 day')::date, '1 day') as g(d);
+
+  -- 4. Acquire every inventory lock before any mutation. If any row missing => unavailable.
+  for d in select unnest(v_dates) loop
+    select * into v_inv
+      from public.package_inventory
+      where package_id = p_package_id and date = d
+      for update;
+    if not found then
+      insert into public.idempotency_keys(key, response_payload)
+        values (p_idempotency_key,
+          jsonb_build_object('status', 'unavailable', 'date', d))
+        on conflict (key) do nothing;
+      return jsonb_build_object('status', 'unavailable', 'date', d);
+    end if;
+    if v_inv.available_units < p_units then
+      insert into public.idempotency_keys(key, response_payload)
+        values (p_idempotency_key,
+          jsonb_build_object('status', 'unavailable', 'date', d))
+        on conflict (key) do nothing;
+      return jsonb_build_object('status', 'unavailable', 'date', d);
+    end if;
+  end loop;
+
+  -- 5. Atomic decrement across the locked range + insert reservation row in the SAME transaction.
+  update public.package_inventory
+    set available_units = available_units - p_units,
+        version         = version + 1
+    where package_id = p_package_id and date = any(v_dates);
+
+  v_new_id := gen_random_uuid();
+  insert into public.reservations (id, package_id, check_in, check_out, units, guest, status, created_at)
+    values (v_new_id, p_package_id, p_check_in, p_check_out, p_units, p_guest, 'pending', now());
+
+  -- 6. Cache the response payload under the idempotency key.
+  insert into public.idempotency_keys (key, response_id, response_payload)
+    values (p_idempotency_key, v_new_id,
+      jsonb_build_object('status', 'created', 'reservation_id', v_new_id))
+    on conflict (key) do nothing;
+
+  return jsonb_build_object('status', 'created', 'reservation_id', v_new_id);
+end $$;
+
+-- Revoke direct table access from anon/authenticated; allow ONLY the RPC to mutate inventory.
+revoke select, insert, update, delete on public.package_inventory from anon, authenticated;
+revoke select, insert, update, delete on public.idempotency_keys    from anon, authenticated;
+
+-- Note: RLS policies on package_inventory deny anon/authenticated by default (see rls-policy.sql.bp).
+-- The RPC, being SECURITY DEFINER, runs as the table owner and bypasses RLS — by design.
